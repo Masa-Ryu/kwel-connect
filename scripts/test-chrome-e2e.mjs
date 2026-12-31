@@ -144,6 +144,32 @@ export async function verifyPageOpening({ a, b, selected, query, command, create
   };
 }
 
+// Compare Local v2 with the bundled UI's SEARCH_PAGES response. Messages stay
+// static: never include queries, URLs, profile IDs or cursors.
+export async function verifyLocalV2({ profile, query, pages, command }) {
+  const v2 = args => command(profile, [...args, '--protocol', '2']);
+  const search = args => v2(['search', '--query', query, ...args]);
+  const project = items => JSON.stringify(items.map(({ title, url, domain }) => ({ title, url, domain })));
+  const probe = await v2(['profile-probe']);
+  assert.ok(probe.v === 2 && probe.type === 'profile-info' && probe.profileId === profile, 'The Host did not answer a Local v2 profile probe.');
+  const full = await search(['--limit', '20']);
+  assert.ok(full.v === 2 && full.type === 'search-result', 'The Host did not return a Local v2 search result.');
+  assert.ok(full.nextCursor === null && full.partialSources.length === 0, 'The Local v2 fixture search is incomplete.');
+  assert.ok(project(full.items) === project(pages), 'Local v2 changed Kwel ranking or result data.');
+  assert.ok(full.items.every(item => item.matchedIn.length > 0), 'A Local v2 result has no match field.');
+  const paged = [];
+  let cursor = null;
+  do {
+    const page = await search(['--limit', '1', ...(cursor === null ? [] : ['--cursor', cursor])]);
+    assert.ok(page.items.length <= 1 && page.partialSources.length === 0, 'A Local v2 page exceeded its limit or is incomplete.');
+    paged.push(...page.items);
+    assert.ok(paged.length <= pages.length && (page.items.length === 1 || page.nextCursor === null), 'Local v2 paging repeated results or did not advance.');
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  assert.ok(project(paged) === project(pages), 'Local v2 paging changed, dropped or repeated results.');
+  assert.ok([...full.items, ...paged].every(item => !('snippet' in item)), 'Local v2 returned a snippet that was not requested.');
+}
+
 async function main() {
   if (flags[0] === 'prepare') {
     const root = mkdtempSync(path.join(tmpdir(), 'kwel-connect-e2e-'));
@@ -265,10 +291,13 @@ async function main() {
       if (!sameUrls || !sameTitles || !sameDomains) console.error(`Fixture comparison: same ordered URLs=${sameUrls}, same titles=${sameTitles}, same domains=${sameDomains}.`);
       assert.ok(JSON.stringify(result.items.map(({ title, url, domain }) => ({ title, url, domain }))) === JSON.stringify(pages.map(({ title, url, domain }) => ({ title, url, domain }))), 'CLI changed Kwel ranking or result data.');
       browser.results = result.items;
+      stage(`Local v2 search and paging ${role}`);
+      await verifyLocalV2({ profile: browser.profile, query, pages, command });
       stage(`empty query ${role}`);
       await command(browser.profile, ['search', '--query', '', '--limit', '20']);
     }
     evidence.checks.rankingUrlsEmptySearchAndProfileIsolation = true;
+    evidence.checks.localV2SearchAndPaging = true;
     const [a, b] = browsers, selected = a.results.find(value => value.url === `${base}/shared`);
     assert.ok(selected, 'The shared two-profile fixture is missing.');
     Object.assign(evidence.checks, await verifyPageOpening({ a, b, selected, query, command, created }));
