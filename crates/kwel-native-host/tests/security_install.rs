@@ -7,9 +7,9 @@ use kwel_native_host::{
     secure,
 };
 use kwel_protocol::{Code, EXTENSION_ID, Error};
-use std::fs;
 #[cfg(unix)]
 use std::path::Path;
+use std::{fs, time::Duration};
 
 #[cfg(unix)]
 fn isolated(name: &str) -> bool {
@@ -92,6 +92,81 @@ fn session_lifetime_lock_prevents_install_or_uninstall_races_but_allows_reuse() 
     ));
     drop(guard);
     install::uninstall(&layout, &runtime).unwrap();
+}
+#[test]
+fn workflow_check_reuses_a_current_host_without_rewriting_and_still_repairs() {
+    if isolated("workflow_check_reuses_a_current_host_without_rewriting_and_still_repairs") {
+        return;
+    }
+    let (_temp, layout, runtime, source) = fixture();
+    install::install(&source, &layout, &runtime, false).unwrap();
+    let written = || fs::metadata(layout.manifest()).unwrap().modified().unwrap();
+    let before = written();
+    std::thread::sleep(Duration::from_millis(50));
+    // Rewriting the registration requires the exclusive lock that a starting
+    // Host would collide with.
+    assert!(!install::install(&source, &layout, &runtime, true).unwrap());
+    assert_eq!(written(), before);
+
+    let manifest = secure::read(&layout.manifest()).unwrap();
+    fs::remove_file(layout.manifest()).unwrap();
+    assert!(!install::install(&source, &layout, &runtime, true).unwrap());
+    assert_eq!(secure::read(&layout.manifest()).unwrap(), manifest);
+
+    let binary = source.join(paths::native_binary_name());
+    secure::atomic_write(&binary, b"updated executable fixture", true).unwrap();
+    assert!(install::install(&source, &layout, &runtime, true).unwrap());
+    assert_eq!(
+        fs::read(layout.binary()).unwrap(),
+        b"updated executable fixture"
+    );
+
+    secure::atomic_write(&layout.binary(), b"unrecognized replacement", true).unwrap();
+    assert!(matches!(
+        install::install(&source, &layout, &runtime, true),
+        Err(Error(Code::InstallConflict))
+    ));
+}
+#[test]
+fn starting_host_waits_for_a_brief_check_but_not_for_a_replacement() {
+    if isolated("starting_host_waits_for_a_brief_check_but_not_for_a_replacement") {
+        return;
+    }
+    let (_temp, layout, runtime, source) = fixture();
+    install::install(&source, &layout, &runtime, false).unwrap();
+    let start = |hold: Duration, change: &dyn Fn()| {
+        let lock = secure::lock(&layout.root.join("install.lock")).unwrap();
+        lock.try_lock().unwrap();
+        std::thread::scope(|scope| {
+            let host = scope.spawn(|| install::session_guard(&layout, &layout.binary()));
+            std::thread::sleep(hold);
+            change();
+            drop(lock);
+            host.join().unwrap()
+        })
+    };
+    assert!(start(Duration::from_millis(200), &|| {}).unwrap().is_some());
+    assert!(matches!(
+        start(Duration::from_millis(1_500), &|| {}),
+        Err(Error(Code::HostInUse))
+    ));
+    // Chrome must start the new executable instead of keeping the old image.
+    assert!(matches!(
+        start(Duration::from_millis(200), &|| secure::atomic_write(
+            &layout.binary(),
+            b"a newer executable",
+            true
+        )
+        .unwrap()),
+        Err(Error(Code::HostInUse))
+    ));
+    assert!(matches!(
+        start(Duration::from_millis(200), &|| fs::remove_file(
+            layout.binary()
+        )
+        .unwrap()),
+        Err(Error(Code::HostInUse))
+    ));
 }
 #[test]
 fn newer_host_is_reused_and_partial_newer_update_cannot_be_downgraded() {
