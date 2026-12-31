@@ -10,7 +10,12 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
+/// A concurrent installation check is brief. Stay well below the extension's
+/// five-second handshake deadline.
+const SESSION_LOCK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -370,10 +375,63 @@ pub fn session_guard(layout: &Layout, executable: &Path) -> Result<Option<fs::Fi
     }
     secure::verify_dir(&layout.root)?;
     let guard = secure::lock(&layout.root.join("install.lock"))?;
-    guard
-        .try_lock_shared()
-        .map_err(|_| Error(Code::HostInUse))?;
+    let installed = installed_file(layout)?;
+    let started = Instant::now();
+    let mut waited = false;
+    loop {
+        match guard.try_lock_shared() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock) if started.elapsed() < SESSION_LOCK_WAIT => {
+                waited = true;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return Err(Error(Code::HostInUse)),
+        }
+    }
+    // The lock owner may have updated or removed this executable. Let Chrome
+    // start the current one instead of keeping the replaced image running.
+    if waited && !installed_file(layout).is_ok_and(|current| current == installed) {
+        return Err(Error(Code::HostInUse));
+    }
     Ok(Some(guard))
+}
+fn installed_file(layout: &Layout) -> Result<(u64, std::time::SystemTime, u64)> {
+    let metadata = fs::symlink_metadata(layout.binary())?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Ok((metadata.len(), metadata.modified()?, inode))
+}
+/// Whether the installed Host is complete, registered and at least as new as
+/// the source. Any doubt is left to the exclusive installation path.
+fn reusable(source: &Path, layout: &Layout) -> Result<bool> {
+    // The registry preflight cannot distinguish an absent registration.
+    #[cfg(windows)]
+    if layout.registry {
+        return Ok(false);
+    }
+    let Some(current) = record(&layout.record())? else {
+        return Ok(false);
+    };
+    if secure::exists(&layout.pending())? || !secure::exists(&layout.manifest())? {
+        return Ok(false);
+    }
+    validate_registration(layout)?;
+    let existing =
+        semver::Version::parse(&current.version).map_err(|_| Error(Code::InstallConflict))?;
+    let desired = semver::Version::parse(VERSION).map_err(|_| Error(Code::InstallConflict))?;
+    if existing < desired {
+        return Ok(false);
+    }
+    for (name, expected) in &current.binaries {
+        if digest(&layout.root.join("bin").join(name))? != *expected
+            || (existing == desired && digest(&source.join(name))? != *expected)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 /// The explicit installer rejects in-use updates. Alfred may reuse an existing
 /// protocol-v1 Host instead; an older Workflow never overwrites a newer Host.
@@ -385,6 +443,14 @@ pub fn install(
 ) -> Result<bool> {
     secure::ensure_dir(&layout.root)?;
     let guard = secure::lock(&layout.root.join("install.lock"))?;
+    // Alfred checks on every search. Share the lock when nothing must change,
+    // so the check cannot make a Host that Chrome is starting give up.
+    if allow_reuse && guard.try_lock_shared().is_ok() {
+        if reusable(source, layout).unwrap_or(false) {
+            return Ok(false);
+        }
+        guard.unlock()?;
+    }
     let shared_reuse = if guard.try_lock().is_err() {
         if !allow_reuse || guard.try_lock_shared().is_err() {
             return Err(Error(Code::HostInUse));
