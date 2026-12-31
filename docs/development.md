@@ -4,7 +4,7 @@
 
 | Crate | Responsibility |
 | --- | --- |
-| `kwel-protocol` | Native v1 and local v1 types, validation and framing |
+| `kwel-protocol` | Native Messaging v1/v2 and Local Client v1/v2 types, validation and framing |
 | `kwel-native-host` | bounded async sessions, secure IPC, OS registration and installers |
 | `kwel-client` | language-neutral JSON CLI and public protocol client |
 | `kwel-alfred` | official Alfred JSON, connection retry and Chrome activation |
@@ -27,7 +27,7 @@ Kwel's ordinary protocol tests are offline and independent. `pnpm test:local-pro
 
 Real Chrome E2E runs separately in the same **Native v1 pair** CI job via `scripts/test-native-chrome.mjs`. It checks Chrome-launched Host communication, search ranking/URLs, empty searches, profile isolation and page opening with single-use openRefs.
 
-Kwel's required n100 **Native v1 pair** job resolves Connect once per job in **Resolve latest Connect source**: while Connect PR #1 is open, it selects that PR's latest HEAD; after the PR is merged, it selects the latest `main` HEAD. An unmerged closed PR, API error, invalid full SHA or failed commit confirmation fails closed. The job records the resolved SHA, confirms the checkout matches it, and uses that same Connect checkout for all paired Rust/parser tests, Host builds and real Chrome verification.
+Kwel's required n100 **Native v1 pair** job resolves Connect once per job in **Resolve latest Connect source**, which selects the latest `main` HEAD. An API error, invalid full SHA or failed commit confirmation fails closed. The job records the resolved SHA, confirms the checkout matches it, and uses that same Connect checkout for all paired Rust/parser tests, Host builds and real Chrome verification.
 
 Selecting the latest HEAD determines what is tested; Protocol v1 compatibility is still behavioral conformance, not equality of Connect/Kwel SHAs or document hashes. A developer may manually choose a specific commit or tag for local verification and record both actual SHAs; that does not override automatic CI selection. Public Connect CI receives neither private source nor cross-repository credentials.
 
@@ -134,7 +134,7 @@ The shared corpus is checked out with LF on every OS via `.gitattributes`; Windo
 
 | Reference | Role |
 | --- | --- |
-| Kwel CI's **Resolve latest Connect source** | Automatic per-job selection: open PR #1's latest HEAD, or latest `main` HEAD after merge. Records the resolved SHA and reuses the same checkout throughout the job; invalid/failed resolution fails closed. |
+| Kwel CI's **Resolve latest Connect source** | Automatic per-job selection of the latest `main` HEAD. Records the resolved SHA and reuses the same checkout throughout the job; invalid/failed resolution fails closed. |
 | Local pair tests' `KWEL_CONNECT_ROOT` | Filesystem path to a Connect checkout, also set by CI to its resolved checkout path. Not a CI version-selection variable. |
 | Connect's `crates/kwel-protocol/tests/fixtures/native-messaging-v1.source.json` | Historical Kwel adoption origin and corpus integrity. No current-Kwel tracking requirement. |
 | Pair logs' Connect/Kwel SHAs | Evidence of the actual two implementations tested; not compared to each other or to document hashes. |
