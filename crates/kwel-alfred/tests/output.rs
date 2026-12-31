@@ -84,6 +84,28 @@ fn profile_mismatch_requires_another_connected_profile_and_no_configured_match()
 }
 
 #[test]
+fn only_a_mismatch_notice_marks_the_session_as_mismatched() {
+    assert_eq!(
+        profile_mismatch_notice().variables[PROFILE_MISMATCH_VARIABLE],
+        "1"
+    );
+    let item = Item {
+        title: "Result".into(),
+        url: "https://example.com/".into(),
+        domain: String::new(),
+        open_ref: "00000000-0000-4000-8000-000000000001".into(),
+    };
+    for output in [
+        results(vec![item], false, PROFILE_A),
+        results(vec![], false, PROFILE_A),
+        notice(Code::Timeout.message()),
+        wait(Code::Disconnected, "", 1_700_000_000_000),
+    ] {
+        assert_eq!(output.variables[PROFILE_MISMATCH_VARIABLE], "");
+    }
+}
+
+#[test]
 fn profile_diagnosis_waits_for_deadline_and_is_rate_limited() {
     let now = 1_700_000_000_000;
     let deadline = (now + WAIT_MILLIS).to_string();

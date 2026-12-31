@@ -15,6 +15,8 @@ pub async fn open_acknowledged(
 pub const WAIT_VARIABLE: &str = "KWEL_CONNECTION_DEADLINE";
 pub const WAIT_MILLIS: u64 = 45_000;
 pub const PROFILE_DIAGNOSTIC_VARIABLE: &str = "KWEL_PROFILE_DIAGNOSTIC_LAST_ATTEMPT";
+/// Set to "1" while the last diagnosis in this Alfred session found a mismatch.
+pub const PROFILE_MISMATCH_VARIABLE: &str = "KWEL_PROFILE_MISMATCH";
 pub const PROFILE_DIAGNOSTIC_INTERVAL_MILLIS: u64 = 5 * 60 * 1_000;
 #[derive(Debug, Serialize)]
 pub struct Output {
@@ -40,7 +42,10 @@ pub fn notice(title: &str) -> Output {
     Output {
         skipknowledge: true,
         rerun: None,
-        variables: BTreeMap::from([(WAIT_VARIABLE.into(), String::new())]),
+        variables: BTreeMap::from([
+            (WAIT_VARIABLE.into(), String::new()),
+            (PROFILE_MISMATCH_VARIABLE.into(), String::new()),
+        ]),
         items: vec![Row {
             title: title.into(),
             subtitle: String::new(),
@@ -61,13 +66,13 @@ pub fn can_diagnose_profile_mismatch(code: Code) -> bool {
     matches!(code, Code::Disconnected | Code::HostNotFound)
 }
 pub fn profile_diagnostic_due(previous_deadline: &str, previous_attempt: &str, now: u64) -> bool {
-    let deadline_expired = previous_deadline
+    previous_deadline
         .parse::<u64>()
         .ok()
-        .is_some_and(|value| value > 0 && value <= now);
-    if !deadline_expired {
-        return false;
-    }
+        .is_some_and(|value| value > 0 && value <= now)
+        && profile_diagnostic_interval_elapsed(previous_attempt, now)
+}
+pub fn profile_diagnostic_interval_elapsed(previous_attempt: &str, now: u64) -> bool {
     match previous_attempt
         .parse::<u64>()
         .ok()
@@ -90,10 +95,16 @@ pub fn profile_mismatch(configured_profile: &str, profiles: &[Profile]) -> Optio
     if configured_is_connected || !another_is_connected {
         return None;
     }
+    Some(profile_mismatch_notice())
+}
+pub fn profile_mismatch_notice() -> Output {
     let mut output = notice("Kwel Profile ID does not match");
     output.items[0].subtitle =
         "Copy the Profile ID again from Kwel Settings → Local Connection.".into();
-    Some(output)
+    output
+        .variables
+        .insert(PROFILE_MISMATCH_VARIABLE.into(), "1".into());
+    output
 }
 pub fn results(items: Vec<Item>, has_more: bool, profile: &str) -> Output {
     if items.is_empty() {
