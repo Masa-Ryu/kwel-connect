@@ -16,7 +16,7 @@ bash scripts/verify.sh
 python3 -m unittest discover -s scripts/tests -v
 cargo build -p kwel-protocol --example native-conformance --locked
 node scripts/test-kwel-parser.cjs /path/to/current/kwel-checkout
-node --test scripts/tests/chrome-e2e.test.mjs
+node --test scripts/tests/chrome-e2e.test.mjs scripts/tests/native-chrome.test.mjs
 ```
 
 Tests use synthetic IDs and isolated directories. `scripts/test-installer.py` additionally exercises actual package install/upgrade/removal only on disposable GitHub-hosted runners; it refuses ordinary local environments. Do not run installer tests against a real user home.

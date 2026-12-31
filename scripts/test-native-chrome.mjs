@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { watch } from 'node:fs';
+import { realpathSync, watch } from 'node:fs';
 import { appendFile, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { CDP } from './test-chrome-e2e.mjs';
 
@@ -25,6 +25,31 @@ assert.equal(extensionId, distribution.chromeExtensionId, 'E2E public key does n
 assert.equal(extensionId, identity.extensionId);
 let phase = 'preflight';
 function stage(value) { phase = value; console.log(`Native Chrome phase: ${value}`); }
+
+// Only fixed-format system codes are safe to log: messages, paths and spawn
+// syscalls can contain private values.
+export function failureMessage(failedPhase, error) {
+  if (error instanceof assert.AssertionError) return `Native Chrome failed at ${failedPhase}: ${error.message}`;
+  const system = [error?.code, error?.syscall].filter((value, index) => typeof value === 'string' && (index ? /^[a-z]+$/ : /^[A-Z][A-Z0-9_]*$/).test(value)).join(' ');
+  return `Native Chrome failed at ${failedPhase}: ${system ? `${system}; ` : ''}private browser responses were not logged.`;
+}
+
+// A cleanup failure still fails the run, but never replaces an earlier failure.
+export async function withCleanup(work, cleanup) {
+  let failure;
+  try { await work(); } catch (error) { failure = { phase, error }; }
+  stage('clean up test Chrome');
+  try { await cleanup(); } catch (error) {
+    if (!failure) throw error;
+    console.error(failureMessage(phase, error));
+  }
+  if (failure) { phase = failure.phase; throw failure.error; }
+}
+
+// Chrome's child processes can still write briefly after the browser exits.
+export function removeTestRoot(root) {
+  return rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
 
 async function treeHash(directory) {
   const digest = createHash('sha256');
@@ -82,7 +107,7 @@ async function main() {
   const environment = { ...process.env };
   if (process.platform === 'linux') { environment.XDG_RUNTIME_DIR = path.join(root, 'runtime'); await mkdir(environment.XDG_RUNTIME_DIR, { mode: 0o700 }); }
   const buildHash = await treeHash(kwel);
-  try {
+  await withCleanup(async () => {
     stage('prepare production bundle');
     await cp(kwel, bundle, { recursive: true, dereference: false });
     const manifest = JSON.parse(await readFile(path.join(bundle, 'manifest.json'), 'utf8'));
@@ -133,27 +158,33 @@ async function main() {
     } catch (error) {
       // The verifier emits only our own static stage/assertion messages, never
       // a raw Chrome/Native response, query, URL or profile ID.
+      let reported = false;
       for (const line of error.stderr?.split('\n') || []) {
-        if (line.length < 600 && (line.startsWith('Chrome E2E failed at ') || line.startsWith('Fixture comparison: '))) console.error(line);
+        if (line.length < 600 && (line.startsWith('Chrome E2E failed at ') || line.startsWith('Fixture comparison: '))) { console.error(line); reported = true; }
       }
+      if (!reported) console.error(`The transport verifier reported no stage (exit code=${Number.isInteger(error.code) ? error.code : 'none'}, signal=${error.signal ?? 'none'}).`);
       throw new Error('Real transport verifier failed.');
     }
+    stage('collect evidence');
     evidence = JSON.parse(await readFile(internalOutput, 'utf8'));
     const rustRoot = fileURLToPath(new URL('..', import.meta.url)), kwelRoot = path.dirname(kwel);
     const gitValue = async (directory, arguments_) => (await execute('git', arguments_, { cwd: directory, timeout: 5000 })).stdout.trim();
     const sourceDirty = Boolean(await gitValue(rustRoot, ['status', '--porcelain', '--untracked-files=no']) || await gitValue(kwelRoot, ['status', '--porcelain', '--untracked-files=no']));
     if (process.env.GITHUB_ACTIONS === 'true') assert.ok(!sourceDirty, 'Real pair CI requires clean tracked source.');
     Object.assign(evidence, { kind: 'real Chrome / production extension code / source-built Rust Host', architecture: process.arch, rustCommit: await gitValue(rustRoot, ['rev-parse', 'HEAD']), kwelCommit: await gitValue(kwelRoot, ['rev-parse', 'HEAD']), sourceDirty, kwelBuildSha256: buildHash, nativeHostSha256: hash(await readFile(host)), jsonCliSha256: hash(await readFile(cli)), permissionFixture: 'nativeMessaging pregranted only in the temporary unpacked manifest; Local Connection enabled through its real UI', osInstaller: 'not exercised by this source-built-host test' });
-  } finally {
+  }, async () => {
     for (const browser of browsers) { await browser.call('Browser.close').catch(() => {}); browser.close(); }
     for (const child of processes) {
       if (child.exitCode !== null || child.signalCode !== null) continue;
       await new Promise(resolve => { const timer = setTimeout(() => { child.kill('SIGKILL'); }, 5000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM'); });
     }
-    await rm(root, { recursive: true, force: true });
-  }
+    await removeTestRoot(root);
+  });
+  stage('write evidence');
   await writeFile(output, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   console.log(JSON.stringify(evidence));
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `## Real Rust Host / Kwel / Chrome\n\n\`\`\`json\n${JSON.stringify(evidence, null, 2)}\n\`\`\`\n`);
 }
-main().catch(error => { console.error(`Native Chrome failed at ${phase}: ${error instanceof assert.AssertionError ? error.message : 'private browser responses were not logged.'}`); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main().catch(error => { console.error(failureMessage(phase, error)); process.exitCode = 1; });
+}

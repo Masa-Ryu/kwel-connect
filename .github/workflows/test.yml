@@ -125,7 +125,7 @@ jobs:
         run: |
           node --check scripts/test-native-chrome.mjs
           node --check scripts/test-chrome-e2e.mjs
-          node --test scripts/tests/chrome-e2e.test.mjs
+          node --test scripts/tests/chrome-e2e.test.mjs scripts/tests/native-chrome.test.mjs
       - name: Record the private counterpart verification location
         run: |
           printf '%s\n' '## Native v1 pair' 'The matching TypeScript / real Chrome + Rust Host checks run in the private Kwel repository, without exporting its source or adding cross-repository PR secrets.' >> "$GITHUB_STEP_SUMMARY"
