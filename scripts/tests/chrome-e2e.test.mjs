@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { verifyPageOpening } from '../test-chrome-e2e.mjs';
+import { verifyLocalV2, verifyPageOpening } from '../test-chrome-e2e.mjs';
 const script = fileURLToPath(new URL('../test-chrome-e2e.mjs', import.meta.url));
 
 test('the public unpacked test key preserves only the published Host identity', () => {
@@ -75,5 +75,37 @@ for (const [fault, expected] of [
       return { ok: true };
     };
     await assert.rejects(verifyPageOpening({ a, b, selected: { url, openRef: 'opaque' }, query: 'fixture', command, created: [] }), expected);
+  });
+}
+
+for (const [fault, expected] of [
+  [null, null],
+  ['old-version', /did not return a Local v2 search result/],
+  ['reordered', /changed Kwel ranking or result data/],
+  ['partial', /fixture search is incomplete/],
+  ['duplicate-page', /paging changed, dropped or repeated/],
+  ['dropped-page', /paging changed, dropped or repeated/],
+  ['endless', /repeated results or did not advance/],
+  ['snippet', /snippet that was not requested/],
+]) {
+  test(`the Local v2 verifier ${fault ? `rejects ${fault} results` : 'accepts complete ordered pages'} (guard only)`, async () => {
+    const pages = ['one', 'two', 'three'].map(title => ({ title, url: `http://127.0.0.1/${title}`, domain: '127.0.0.1' }));
+    const items = pages.map(page => ({ ...page, openRef: 'opaque', matchedIn: ['title'], ...(fault === 'snippet' && { snippet: 'fixture' }) }));
+    const command = async (profile, args) => {
+      assert.deepEqual(args.slice(-2), ['--protocol', '2']);
+      if (args[0] === 'profile-probe') return { v: 2, type: 'profile-info', profileId: profile };
+      const result = { v: fault === 'old-version' ? 1 : 2, type: 'search-result', partialSources: fault === 'partial' ? ['body'] : [] };
+      if (args[args.indexOf('--limit') + 1] !== '1') return { ...result, items: fault === 'reordered' ? items.toReversed() : items, nextCursor: null };
+      const index = args.includes('--cursor') ? Number(args[args.indexOf('--cursor') + 1]) : 0;
+      const last = fault === 'dropped-page' ? 1 : 2;
+      return {
+        ...result,
+        items: [items[fault === 'duplicate-page' && index === 2 ? 1 : Math.min(index, 2)]],
+        nextCursor: index < last || fault === 'endless' ? String(index + 1) : null,
+      };
+    };
+    const verification = verifyLocalV2({ profile: 'A', query: 'fixture', pages, command });
+    if (expected) await assert.rejects(verification, expected);
+    else await verification;
   });
 }
