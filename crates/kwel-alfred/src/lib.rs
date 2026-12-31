@@ -97,7 +97,12 @@ pub fn profile_mismatch(configured_profile: &str, profiles: &[Profile]) -> Optio
 }
 pub fn results(items: Vec<Item>, has_more: bool, profile: &str) -> Output {
     if items.is_empty() {
-        return notice("No matching Kwel pages");
+        if !has_more {
+            return notice("No matching Kwel pages");
+        }
+        let mut output = notice("Search incomplete");
+        output.items[0].subtitle = "Try again or refine your search.".into();
+        return output;
     }
     let count = items.len();
     let mut output = notice("");

@@ -43,6 +43,25 @@ fn results_preserve_ranking_and_only_open_reference_and_result_profile() {
 }
 
 #[test]
+fn empty_results_distinguish_an_incomplete_search_from_no_matches() {
+    let incomplete = results(vec![], true, PROFILE_A);
+    assert_eq!(incomplete.items.len(), 1);
+    assert_eq!(incomplete.items[0].title, "Search incomplete");
+    assert_eq!(
+        incomplete.items[0].subtitle,
+        "Try again or refine your search."
+    );
+    assert!(!incomplete.items[0].valid);
+    assert!(incomplete.rerun.is_none());
+
+    let complete = results(vec![], false, PROFILE_A);
+    assert_eq!(complete.items.len(), 1);
+    assert_eq!(complete.items[0].title, "No matching Kwel pages");
+    assert!(complete.items[0].subtitle.is_empty());
+    assert!(!complete.items[0].valid);
+}
+
+#[test]
 fn profile_mismatch_requires_another_connected_profile_and_no_configured_match() {
     let other = profile(PROFILE_B, "Private Chrome profile title");
     let configured = profile(PROFILE_A, "Configured Chrome profile");
