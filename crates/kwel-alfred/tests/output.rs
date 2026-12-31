@@ -46,13 +46,10 @@ fn results_preserve_ranking_and_only_open_reference_and_result_profile() {
 fn empty_results_distinguish_an_incomplete_search_from_no_matches() {
     let incomplete = results(vec![], true, PROFILE_A);
     assert_eq!(incomplete.items.len(), 1);
-    assert_eq!(
-        incomplete.items[0].title,
-        "Kwel could not finish this search"
-    );
+    assert_eq!(incomplete.items[0].title, "Search incomplete");
     assert_eq!(
         incomplete.items[0].subtitle,
-        "Some pages may be missing. Try again or refine your search."
+        "Try again or refine your search."
     );
     assert!(!incomplete.items[0].valid);
     assert!(incomplete.rerun.is_none());

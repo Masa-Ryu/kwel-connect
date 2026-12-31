@@ -100,9 +100,8 @@ pub fn results(items: Vec<Item>, has_more: bool, profile: &str) -> Output {
         if !has_more {
             return notice("No matching Kwel pages");
         }
-        let mut output = notice("Kwel could not finish this search");
-        output.items[0].subtitle =
-            "Some pages may be missing. Try again or refine your search.".into();
+        let mut output = notice("Search incomplete");
+        output.items[0].subtitle = "Try again or refine your search.".into();
         return output;
     }
     let count = items.len();
