@@ -74,8 +74,13 @@ or registration rewrite.
 
 ## Manual release
 
-Release **1.1.0** includes Native Messaging and Local Client v2 from PR #8
-and supports existing v1 clients. Release v1.0.2 included the macOS first-launch
+Release **1.1.1** is a maintenance release without protocol changes. It updates
+serde_json for RustSec advisories (PR #16), distinguishes incomplete Alfred
+searches from no matches (PR #17), keeps the Profile ID mismatch notice while
+typing (PR #18), avoids install lock conflicts when Chrome starts the Host
+(PR #19) and corrects the Alfred fallback button name (PR #25). Release v1.1.0
+included Native Messaging and Local Client v2 from PR #8 and supports existing
+v1 clients. Release v1.0.2 included the macOS first-launch
 warning and SHA-256 checksum guidance from PR #5. Release v1.0.1 introduced
 the Alfred Profile ID mismatch diagnostic from PR #4.
 
@@ -85,15 +90,15 @@ The Test workflow keeps its existing automatic triggers. The Release workflow
 must first be merged into the default branch to appear in the Actions UI.
 
 1. Prepare and review main with matching Cargo, distribution configuration and
-   Alfred Workflow versions. Check `python3 scripts/check-release-version.py v1.1.0`
+   Alfred Workflow versions. Check `python3 scripts/check-release-version.py v1.1.1`
    from that checkout, substituting the intended version.
 2. Create and push the matching tag yourself at the current main HEAD. For example,
    after fetching main, inspect `git rev-parse origin/main`, then run
-   `git tag v1.1.0 <that-full-SHA>` and `git push origin refs/tags/v1.1.0`.
+   `git tag v1.1.1 <that-full-SHA>` and `git push origin refs/tags/v1.1.1`.
    If the correct tag already exists, reuse it. If it points elsewhere, stop;
    do not force, move or overwrite it. Prepare a new version/tag when needed.
 3. Open **Actions → Release → Run workflow**, select branch **main**, enter
-   the existing tag (for example `v1.1.0`), and press **Run workflow**. This is
+   the existing tag (for example `v1.1.1`), and press **Run workflow**. This is
    the publication request; there is no second approval screen. After all
    validations succeed, the workflow publishes the five installers/Workflow
    files and `SHA256SUMS` automatically.
