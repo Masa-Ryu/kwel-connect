@@ -59,7 +59,7 @@ Apple's official instructions: [Safely open apps on your Mac](https://support.ap
 
 1. Double-click **Kwel.alfredworkflow** from Releases to import it into Alfred.
 2. Copy the Profile ID from Kwel Settings and paste it into the Workflow's **Configure Workflow… → Kwel Profile ID** field.
-3. Add **Search Kwel** in Alfred Preferences → **Features → Default Results → Setup fallback searches**.
+3. Add **Search Kwel** in Alfred Preferences → **Features → Default Results → Setup fallback results**.
 
 Type a query such as `Kyoto` in Alfred and choose **Search Kwel**. Select a result and press Return to open the page in that Chrome profile. No prefix or additional hotkey is required.
 
